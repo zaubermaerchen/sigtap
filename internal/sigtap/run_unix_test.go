@@ -460,6 +460,24 @@ func TestEventsFDValidation(t *testing.T) {
 	}
 }
 
+func TestEventsFDAboveCIntIsRejectedBeforeAnySyscall(t *testing.T) {
+	// The child's pipe is fd 3. 1<<32 + 3 has the same low 32 bits, which the
+	// kernel would use if the value reached a system call unchecked.
+	ev := newEventsPipe(t)
+	p := start(t, procOpts{args: []string{"--events-fd", "4294967299", "USR1"}, events: ev})
+
+	p.expectExited(2)
+	if !strings.Contains(p.stderr.String(), "--events-fd") || !strings.Contains(p.stderr.String(), "out of range") {
+		t.Fatalf("stderr = %q, want an out of range diagnostic for --events-fd", p.stderr.String())
+	}
+	if rest := p.events.rest(); len(rest) != 0 {
+		t.Fatalf("events = %q, want nothing on the pipe", rest)
+	}
+	if rest := p.stdout.rest(); len(rest) != 0 {
+		t.Fatalf("stdout = %q, want empty", rest)
+	}
+}
+
 func TestEventsFDDoesNotChangeCallerFlags(t *testing.T) {
 	// FD_CLOEXEC on the caller's descriptor is per descriptor and is checked
 	// in-process by TestOpenEventsFDSetsCloexecOnCallersDescriptor; here the
@@ -591,6 +609,40 @@ func TestTerminationDuringStartupCreatesNoPidfile(t *testing.T) {
 	}
 }
 
+func TestPidfileIsNotCreatedOnceTerminationBegan(t *testing.T) {
+	pid := pidfilePath(t)
+	ev := newEventsPipe(t)
+	// SIGTERM arrives during startup and the exit path is held right after it
+	// decided that termination began, before the shutdown event is written.
+	// Startup carries on in that window and reaches the pidfile step.
+	p := start(t, procOpts{args: []string{"--pidfile", pid, "--events-fd", "3", "USR1"}, events: ev, termSelf: "hold-finish", gate: "finish", report: true})
+
+	if got := p.report.next(); got != "publish-returned" {
+		t.Fatalf("report = %q, want publish-returned", got)
+	}
+	// The exit path is still held, so this is the state a reader sees while
+	// termination is under way.
+	if exists(pid) {
+		t.Fatal("pidfile exists although termination began before it was created")
+	}
+	p.openGate(1)
+
+	p.expectSignaled(syscall.SIGTERM)
+	if exists(pid) {
+		t.Fatal("pidfile exists after termination")
+	}
+	if rest := p.stdout.rest(); len(rest) != 0 {
+		t.Fatalf("stdout = %q, want empty", rest)
+	}
+	rest := p.events.rest()
+	if len(rest) != 1 {
+		t.Fatalf("events = %q, want exactly shutdown (no ready)", rest)
+	}
+	if sd := parseEvent(t, rest[0]); sd.Event != "shutdown" || sd.Reason != "signal" || sd.Signal != "TERM" {
+		t.Fatalf("shutdown = %+v", sd)
+	}
+}
+
 func TestTerminationWhileStdoutWriteIsReallyBlocked(t *testing.T) {
 	// Stdout is a pipe filled to capacity with nobody reading, so the writer's
 	// write(2) blocks for good. It is filled with O_NONBLOCK set, which is
@@ -617,5 +669,50 @@ func TestTerminationWhileStdoutWriteIsReallyBlocked(t *testing.T) {
 	p.expectSignaled(syscall.SIGTERM)
 	if exists(pid) {
 		t.Fatal("pidfile was not removed")
+	}
+}
+
+func TestPreStartDiagnosticsExitWithTwoWhateverStderrIs(t *testing.T) {
+	// Each failure is reported before the run has started. A closed stderr
+	// reader must give EPIPE, not death by SIGPIPE, and a full stderr pipe must
+	// not keep the process from exiting (interface spec C5, C6, G3).
+	existing := pidfilePath(t)
+	if err := os.WriteFile(existing, []byte("existing\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	failures := []struct {
+		name string
+		args []string
+	}{
+		{"invalid argument", []string{"--invalid"}},
+		{"events-fd validation", []string{"--events-fd", "5", "USR1"}}, // nothing is open at fd 5
+		{"pidfile exists", []string{"--pidfile", existing, "USR1"}},
+	}
+	stderrs := []struct {
+		name string
+		open func(*testing.T) *os.File
+	}{
+		{"closed reader", closedReaderPipe},
+		{"full pipe", fullPipe},
+	}
+	for _, f := range failures {
+		for _, e := range stderrs {
+			t.Run(f.name+"/"+e.name, func(t *testing.T) {
+				p := start(t, procOpts{args: f.args, stderr: e.open(t)})
+				p.expectExited(2)
+				if rest := p.stdout.rest(); len(rest) != 0 {
+					t.Fatalf("stdout = %q, want empty", rest)
+				}
+			})
+		}
+	}
+}
+
+func TestMetadataToClosedStdoutExitsZero(t *testing.T) {
+	for _, arg := range []string{"--help", "--version", "--describe"} {
+		t.Run(arg, func(t *testing.T) {
+			p := start(t, procOpts{args: []string{arg}, stdout: closedReaderPipe(t)})
+			p.expectExited(0)
+		})
 	}
 }

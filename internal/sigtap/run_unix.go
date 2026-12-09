@@ -50,6 +50,14 @@ var (
 	// hookPidfileFailed runs after PID file creation failed and before the
 	// diagnostics are flushed, so a test can deliver a signal in that window.
 	hookPidfileFailed func()
+	// hookPublishReturned runs after the PID file publish step returned
+	// (created, refused because termination began, or failed), so a test can
+	// observe the file system at that point.
+	hookPublishReturned func()
+	// hookFinishBegan runs at the start of the exit path, once it is decided
+	// that termination began and before the shutdown event is written, so a
+	// test can hold the exit path there while startup carries on.
+	hookFinishBegan func()
 	// hookTerminated runs in the termination watcher after it handled a
 	// termination signal, whether or not that signal decided the exit, so a
 	// test can wait for observable evidence that the signal was processed.
@@ -60,9 +68,6 @@ const (
 	// reraiseGrace is how long to wait for the re-raised signal to end the
 	// process before falling back to exit(128+n) (interface spec C4.1, 2).
 	reraiseGrace = 100 * time.Millisecond
-	// diagFlushTimeout bounds how long a normal exit waits for diagnostics, so
-	// a blocked stderr cannot keep the process alive.
-	diagFlushTimeout = 200 * time.Millisecond
 )
 
 var dataSignals = map[string]syscall.Signal{
@@ -149,16 +154,6 @@ func run(opts options, stdout, stderr io.Writer) int {
 	signal.Notify(termCh, termSignals...)
 	go r.watchTermination(termCh)
 
-	// SIGPIPE is subscribed, never ignored, so a write to a closed stdout
-	// returns EPIPE instead of killing the process (C5, G3) and no SIG_IGN
-	// would be inherited by children.
-	pipeCh := make(chan os.Signal, 1)
-	signal.Notify(pipeCh, syscall.SIGPIPE)
-	go func() {
-		for range pipeCh {
-		}
-	}()
-
 	// 3-4. Subscribe the requested signals and start receiving.
 	var subscribed []os.Signal
 	for _, name := range opts.signals {
@@ -176,6 +171,9 @@ func run(opts options, stdout, stderr io.Writer) int {
 	// writer has not started; the pending notification is simply dropped.
 	if opts.pidfileSet {
 		ok, err := r.lc.publish(opts.pidfile)
+		if hookPublishReturned != nil {
+			hookPublishReturned()
+		}
 		if err != nil {
 			if hookPidfileCreateFailed != nil {
 				hookPidfileCreateFailed()
@@ -274,13 +272,20 @@ func (r *runner) watchTermination(ch <-chan os.Signal) {
 	}
 }
 
-// finish runs the single exit path: the shutdown event, then PID file removal,
+// finish runs the single exit path: it marks the PID file lifecycle as
+// terminating, then writes the shutdown event, then PID file removal,
 // then the outcome for the main goroutine. Whichever cause comes first wins;
 // a later one (for example a broken pipe after SIGTERM) does nothing. Nothing
 // here waits for the writer or for output.
 func (r *runner) finish(o outcome, reason, sigName, diagMsg string) {
 	r.finished.Do(func() {
 		r.ending.Store(true)
+		// Before anything else, so a PID file cannot be published while the
+		// shutdown event is written; end below removes one that already exists.
+		r.lc.stop()
+		if hookFinishBegan != nil {
+			hookFinishBegan()
+		}
 		if diagMsg != "" {
 			r.diag(diagMsg)
 		}

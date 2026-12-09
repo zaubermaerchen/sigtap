@@ -8,6 +8,8 @@ package sigtap
 import (
 	"fmt"
 	"io"
+	"os"
+	"time"
 )
 
 // Exit codes (docs/SPEC.md §8). Termination by a signal has no code: the
@@ -17,6 +19,11 @@ const (
 	exitError = 1
 	exitUsage = 2
 )
+
+// diagFlushTimeout bounds how long an exit waits for a diagnostic, so a
+// blocked or closed stderr cannot keep the process alive or change its exit
+// status (interface spec C6).
+const diagFlushTimeout = 200 * time.Millisecond
 
 const usageText = `Usage:
   sigtap [--pidfile PATH] [--events-fd N] SIGNAL...
@@ -62,6 +69,10 @@ Exit status:
 // returns the exit code. It returns only for exits that are not a termination
 // by signal; stdout is the primary output and stderr carries diagnostics.
 func Main(args []string, stdout, stderr io.Writer) int {
+	// First, before anything is written to stdout or stderr: a write to a
+	// closed pipe must come back as EPIPE, not kill the process (C5, G3).
+	subscribeSIGPIPE()
+
 	opts, err := parseArgs(args)
 	if err != nil {
 		usageError(stderr, err)
@@ -83,5 +94,27 @@ func Main(args []string, stdout, stderr io.Writer) int {
 
 // usageError reports a startup failure that is the caller's mistake.
 func usageError(stderr io.Writer, err error) {
-	_, _ = fmt.Fprintf(stderr, "sigtap: %v\nTry 'sigtap --help' for more information.\n", err)
+	writeDiagnostic(stderr, fmt.Sprintf("sigtap: %v\nTry 'sigtap --help' for more information.\n", err))
+}
+
+// writeDiagnostic writes msg to w with a single write and waits for it at
+// most diagFlushTimeout. It is for diagnostics before the run has started,
+// where a full stderr pipe must not stop the process from exiting with 2. A
+// write that is still blocked at the timeout is abandoned: the caller exits.
+// Only an *os.File can block; other writers (in-process callers) are written
+// synchronously so the caller can read them as soon as this returns.
+func writeDiagnostic(w io.Writer, msg string) {
+	if _, ok := w.(*os.File); !ok {
+		_, _ = io.WriteString(w, msg)
+		return
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_, _ = io.WriteString(w, msg)
+	}()
+	select {
+	case <-done:
+	case <-time.After(diagFlushTimeout):
+	}
 }

@@ -225,19 +225,53 @@ func fillPipe(t *testing.T, wfd int) {
 	}
 }
 
+// closedReaderPipe returns the write end of a pipe whose read end is already
+// closed, so every write to it fails with EPIPE (and raises SIGPIPE).
+func closedReaderPipe(t *testing.T) *os.File {
+	t.Helper()
+	r, w := newPipe(t)
+	if err := syscall.Close(r); err != nil {
+		t.Fatal(err)
+	}
+	wf := os.NewFile(uintptr(w), "closed-reader-w")
+	t.Cleanup(func() { wf.Close() })
+	return wf
+}
+
+// fullPipe returns the write end of a blocking pipe that is filled to capacity
+// with nobody reading, so the next write blocks for good. It is filled with
+// O_NONBLOCK set, which is cleared before the child inherits it. The read end
+// stays open until the test ends, so the write blocks instead of failing.
+func fullPipe(t *testing.T) *os.File {
+	t.Helper()
+	r, w := newPipe(t)
+	if err := syscall.SetNonblock(w, true); err != nil {
+		t.Fatal(err)
+	}
+	fillPipe(t, w)
+	if err := syscall.SetNonblock(w, false); err != nil {
+		t.Fatal(err)
+	}
+	rf, wf := os.NewFile(uintptr(r), "full-r"), os.NewFile(uintptr(w), "full-w")
+	t.Cleanup(func() { rf.Close(); wf.Close() })
+	return wf
+}
+
 type procOpts struct {
 	args      []string
 	gate      string // "", "pending" or "inflight"
 	recv      bool
 	take      bool
+	report    bool
 	inject    bool
-	termSelf  string // "startup", "pidfile-failure" or "pidfile-create-failure"
+	termSelf  string // "startup", "hold-finish", "pidfile-failure" or "pidfile-create-failure"
 	events    *eventsPipe
 	extra     []*os.File // ExtraFiles when events is nil (fd 3, 4, ...)
 	ignoreHUP bool
 	noClock   bool
 	noPump    bool     // do not read the events pipe (keeps a filled pipe full)
 	stdout    *os.File // replaces the stdout pipe; p.stdout is then nil
+	stderr    *os.File // replaces the stderr buffer; p.stderr then stays empty
 }
 
 type proc struct {
@@ -249,6 +283,7 @@ type proc struct {
 	events  *lineSource
 	recv    *lineSource
 	take    *lineSource
+	report  *lineSource
 	gate    *os.File
 	done    chan struct{}
 	status  syscall.WaitStatus
@@ -294,6 +329,11 @@ func start(t *testing.T, o procOpts) *proc {
 		p.take = newLineSource(t, "take", openParent(path), nil)
 		env = append(env, envTake+"="+path)
 	}
+	if o.report {
+		path := mkfifo(t)
+		p.report = newLineSource(t, "report", openParent(path), nil)
+		env = append(env, envReport+"="+path)
+	}
 	if o.inject {
 		env = append(env, envInject+"=1")
 	}
@@ -308,7 +348,11 @@ func start(t *testing.T, o procOpts) *proc {
 		p.cmd = exec.Command(os.Args[0], o.args...)
 	}
 	p.cmd.Env = env
-	p.cmd.Stderr = p.stderr
+	if o.stderr != nil {
+		p.cmd.Stderr = o.stderr
+	} else {
+		p.cmd.Stderr = p.stderr
+	}
 
 	var pr, pw *os.File
 	if o.stdout != nil {

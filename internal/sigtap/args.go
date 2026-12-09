@@ -7,6 +7,7 @@ package sigtap
 import (
 	"errors"
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 )
@@ -158,12 +159,19 @@ func parseFD(s string) (int, error) {
 	if s == "" || strings.Trim(s, "0123456789") != "" {
 		return 0, notDecimal
 	}
-	n, convErr := strconv.Atoi(s)
-	if convErr != nil {
+	n, convErr := strconv.ParseInt(s, 10, 64)
+	if errors.Is(convErr, strconv.ErrRange) {
+		n = math.MaxInt64 // all digits, too large: report it as out of range below
+	} else if convErr != nil {
 		return 0, notDecimal
 	}
 	if n < 3 {
 		return 0, fmt.Errorf("--events-fd must be a decimal integer >= 3, got %q", s)
 	}
-	return n, nil
+	// The value reaches system calls as a C int. Some kernels use only its low
+	// 32 bits, so a larger value could silently name another descriptor.
+	if n > math.MaxInt32 {
+		return 0, fmt.Errorf("--events-fd %q is out of range (N <= %d)", s, math.MaxInt32)
+	}
+	return int(n), nil
 }

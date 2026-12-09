@@ -39,9 +39,20 @@ func (l *pidLifecycle) publish(path string) (bool, error) {
 	return true, nil
 }
 
-// end begins termination and removes the registered PID file. It may be
-// called any number of times from any goroutine; lapid returns the first
-// result again.
+// stop marks termination as begun. It takes the same lock as publish, so it
+// waits for a publish that is under way and every later publish sees the
+// mark: "may create" and "termination began" are decided at one point, and a
+// PID file is never created after termination began (O1, G6). It only makes
+// that decision; the file is removed later by end.
+func (l *pidLifecycle) stop() {
+	l.mu.Lock()
+	l.terminating = true
+	l.mu.Unlock()
+}
+
+// end begins termination (if stop did not already) and removes the
+// registered PID file. It may be called any number of times from any
+// goroutine; lapid returns the first result again.
 func (l *pidLifecycle) end() error {
 	l.mu.Lock()
 	defer l.mu.Unlock()

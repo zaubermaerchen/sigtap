@@ -20,11 +20,12 @@ const (
 	envMain   = "SIGTAP_TEST_MAIN"
 	envClock  = "SIGTAP_TEST_CLOCK"       // "step": every clock read advances one second
 	envGate   = "SIGTAP_TEST_GATE_FIFO"   // writer reads one byte from this FIFO at the gate point
-	envPoint  = "SIGTAP_TEST_GATE_POINT"  // "pending" (before taking) or "inflight" (after taking)
+	envPoint  = "SIGTAP_TEST_GATE_POINT"  // "pending" (before taking), "inflight" (after taking) or "finish" (in finish, after termination began)
 	envRecv   = "SIGTAP_TEST_RECV_FIFO"   // receiver reports "NAME TIMESTAMP" after each reception
 	envTake   = "SIGTAP_TEST_TAKE_FIFO"   // writer reports "NAME TIMESTAMP" after taking a notification
 	envInject = "SIGTAP_TEST_INJECT_USR1" // "1": send USR1 to self between receiver start and pidfile creation
-	envTerm   = "SIGTAP_TEST_TERM_SELF"   // "startup", "pidfile-failure" or "pidfile-create-failure": send SIGTERM to self at that point
+	envReport = "SIGTAP_TEST_REPORT_FIFO" // reports "publish-returned" after the pidfile publish step returned
+	envTerm   = "SIGTAP_TEST_TERM_SELF"   // "startup", "pidfile-failure", "pidfile-create-failure" or "hold-finish": send SIGTERM to self at that point
 )
 
 func TestMain(m *testing.M) {
@@ -67,6 +68,11 @@ func childMain() int {
 	}
 	if path := os.Getenv(envTake); path != "" {
 		take = openFIFO(path)
+	}
+
+	var report *os.File
+	if path := os.Getenv(envReport); path != "" {
+		report = openFIFO(path)
 	}
 
 	injected := make(chan struct{}, 16)
@@ -133,6 +139,30 @@ func childMain() int {
 		switch point {
 		case "startup":
 			hookStartup = termSelf
+		case "hold-finish":
+			// The exit path is held (at the gate) right where it begins, and
+			// startup carries on meanwhile. The PID file publish step runs in
+			// that window and reports back before the exit path is released.
+			began := make(chan struct{}, 1)
+			hookFinishBegan = func() {
+				began <- struct{}{}
+				waitGate()
+			}
+			hookStartup = func() {
+				if err := syscall.Kill(os.Getpid(), syscall.SIGTERM); err != nil {
+					fmt.Fprintln(os.Stderr, "test child:", err)
+					os.Exit(70)
+				}
+				select {
+				case <-began:
+				case <-time.After(10 * time.Second):
+					fmt.Fprintln(os.Stderr, "test child: termination did not begin")
+					os.Exit(70)
+				}
+			}
+			if report != nil {
+				hookPublishReturned = func() { fmt.Fprintln(report, "publish-returned") }
+			}
 		case "pidfile-failure":
 			hookPidfileFailed = termSelf
 		case "pidfile-create-failure":
