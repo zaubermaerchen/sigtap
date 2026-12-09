@@ -719,13 +719,22 @@ func TestPreStartDiagnosticsExitWithTwoWhateverStderrIs(t *testing.T) {
 	if err := os.WriteFile(existing, []byte("existing\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	// A regular file at fd 3 fails --events-fd validation deterministically.
+	// (An fd number assumed to be unopened is not: the Go runtime may hold
+	// descriptors of its own in the child, as it does on macOS.)
+	regular, err := os.Create(filepath.Join(t.TempDir(), "regular"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { regular.Close() })
 	failures := []struct {
-		name string
-		args []string
+		name  string
+		args  []string
+		extra []*os.File
 	}{
-		{"invalid argument", []string{"--invalid"}},
-		{"events-fd validation", []string{"--events-fd", "5", "USR1"}}, // nothing is open at fd 5
-		{"pidfile exists", []string{"--pidfile", existing, "USR1"}},
+		{"invalid argument", []string{"--invalid"}, nil},
+		{"events-fd validation", []string{"--events-fd", "3", "USR1"}, []*os.File{regular}},
+		{"pidfile exists", []string{"--pidfile", existing, "USR1"}, nil},
 	}
 	stderrs := []struct {
 		name string
@@ -737,7 +746,7 @@ func TestPreStartDiagnosticsExitWithTwoWhateverStderrIs(t *testing.T) {
 	for _, f := range failures {
 		for _, e := range stderrs {
 			t.Run(f.name+"/"+e.name, func(t *testing.T) {
-				p := start(t, procOpts{args: f.args, stderr: e.open(t)})
+				p := start(t, procOpts{args: f.args, extra: f.extra, stderr: e.open(t)})
 				p.expectExited(2)
 				if rest := p.stdout.rest(); len(rest) != 0 {
 					t.Fatalf("stdout = %q, want empty", rest)
