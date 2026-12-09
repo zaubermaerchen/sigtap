@@ -1,0 +1,111 @@
+//go:build unix
+
+package sigtap
+
+// This file lets the test binary act as the sigtap executable: when
+// SIGTAP_TEST_MAIN=1 is set, TestMain installs the test-only hooks described by
+// other SIGTAP_TEST_* variables and runs Main with the process arguments. These
+// variables are read only here, never by production code.
+
+import (
+	"fmt"
+	"os"
+	"sync/atomic"
+	"syscall"
+	"testing"
+	"time"
+)
+
+const (
+	envMain   = "SIGTAP_TEST_MAIN"
+	envClock  = "SIGTAP_TEST_CLOCK"       // "step": every clock read advances one second
+	envGate   = "SIGTAP_TEST_GATE_FIFO"   // writer reads one byte from this FIFO at the gate point
+	envPoint  = "SIGTAP_TEST_GATE_POINT"  // "pending" (before taking) or "inflight" (after taking)
+	envRecv   = "SIGTAP_TEST_RECV_FIFO"   // receiver reports "NAME TIMESTAMP" after each reception
+	envTake   = "SIGTAP_TEST_TAKE_FIFO"   // writer reports "NAME TIMESTAMP" after taking a notification
+	envInject = "SIGTAP_TEST_INJECT_USR1" // "1": send USR1 to self between receiver start and pidfile creation
+)
+
+func TestMain(m *testing.M) {
+	if os.Getenv(envMain) == "1" {
+		os.Exit(childMain())
+	}
+	os.Exit(m.Run())
+}
+
+func openFIFO(path string) *os.File {
+	f, err := os.OpenFile(path, os.O_RDWR, 0)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "test child:", err)
+		os.Exit(70)
+	}
+	return f
+}
+
+func childMain() int {
+	if os.Getenv(envClock) == "step" {
+		var n atomic.Int64
+		start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+		now = func() time.Time { return start.Add(time.Duration(n.Add(1)) * time.Second) }
+	}
+
+	waitGate := func() {}
+	if path := os.Getenv(envGate); path != "" {
+		gate := openFIFO(path)
+		waitGate = func() {
+			var b [1]byte
+			if _, err := gate.Read(b[:]); err != nil {
+				os.Exit(70)
+			}
+		}
+	}
+
+	var recv, take *os.File
+	if path := os.Getenv(envRecv); path != "" {
+		recv = openFIFO(path)
+	}
+	if path := os.Getenv(envTake); path != "" {
+		take = openFIFO(path)
+	}
+
+	injected := make(chan struct{}, 16)
+	hookReceived = func(name string, at time.Time) {
+		if recv != nil {
+			fmt.Fprintf(recv, "%s %s\n", name, at.UTC().Format(time.RFC3339Nano))
+		}
+		select {
+		case injected <- struct{}{}:
+		default:
+		}
+	}
+
+	inflight := os.Getenv(envPoint) == "inflight"
+	if os.Getenv(envPoint) == "pending" {
+		hookBeforeTake = waitGate
+	}
+	hookAfterTake = func(n notification) {
+		if take != nil {
+			fmt.Fprintf(take, "%s %s\n", n.name, n.at.UTC().Format(time.RFC3339Nano))
+		}
+		if inflight {
+			waitGate()
+		}
+	}
+
+	if os.Getenv(envInject) == "1" {
+		hookStartup = func() {
+			if err := syscall.Kill(os.Getpid(), syscall.SIGUSR1); err != nil {
+				fmt.Fprintln(os.Stderr, "test child:", err)
+				os.Exit(70)
+			}
+			select {
+			case <-injected:
+			case <-time.After(10 * time.Second):
+				fmt.Fprintln(os.Stderr, "test child: injected signal was not received")
+				os.Exit(70)
+			}
+		}
+	}
+
+	return Main(os.Args[1:], os.Stdout, os.Stderr)
+}
