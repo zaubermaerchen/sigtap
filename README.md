@@ -1,1 +1,116 @@
 # sigtap
+
+`sigtap` turns the Unix signals it receives into JSONL lines on standard output.
+
+It is a "sensor" for the [pipeline tools](https://github.com/zaubermaerchen/docs/blob/main/pipeline-tools/interface-spec.md): signals sent from outside a pipeline become a stream that the other tools can consume. It is also a reference implementation of the pipeline tools interface specification.
+
+The full specification is [docs/SPEC.md](docs/SPEC.md) (in Japanese).
+
+## Example: a heartbeat watchdog
+
+```sh
+sigtap --pidfile "$XDG_RUNTIME_DIR/heartbeat.pid" USR1 \
+  | pipewisp --idle 30s --on-idle 'alert.sh'
+
+# In the monitored process (inside its work loop)
+kill -USR1 "$(cat "$XDG_RUNTIME_DIR/heartbeat.pid")" 2>/dev/null || :
+```
+
+The monitored process sends `SIGUSR1` as a heartbeat, `sigtap` turns each one into a line, and [pipewisp](https://github.com/zaubermaerchen/pipewisp) runs `alert.sh` when no line arrives for 30 seconds.
+
+This detects silence only after the first heartbeat has arrived and while pipewisp keeps reading. A late notification (see [Coalescing](#coalescing)) still resets pipewisp's timer. If you need monitoring from startup, or need to ignore stale notifications, use a downstream step that checks `timestamp` against a deadline.
+
+Signals suit heartbeats well:
+
+- Sending never blocks. `kill` fails immediately with `ESRCH` if nobody is listening, so a stalled watchdog cannot stall the monitored process.
+- Anything that can run `kill` can send one: shell scripts, cron, systemd hooks.
+- Coalescing is harmless. Only "did one arrive recently?" matters.
+
+## Install
+
+```sh
+go install github.com/zaubermaerchen/sigtap/cmd/sigtap@latest
+```
+
+Go 1.22 or later. Unix-like systems only (Linux, macOS, ...).
+
+## Usage
+
+```
+sigtap [--pidfile PATH] [--events-fd N] [--] SIGNAL...
+sigtap -h | --help
+sigtap --version
+sigtap --describe
+```
+
+`SIGNAL` is `USR1`, `SIGUSR1`, `USR2` or `SIGUSR2` (uppercase; numbers are not accepted). At least one is required, and each signal may be given only once.
+
+| Option | Description |
+|---|---|
+| `--pidfile PATH` | Publish the PID of `sigtap` at `PATH` once it is ready to receive signals, and remove it on exit. Fails (exit 2) if anything already exists at `PATH`. |
+| `--events-fd N` | Write lifecycle events (`ready`, `shutdown`) as JSONL to file descriptor `N` (best-effort, see below). |
+| `-h`, `--help` | Show help and exit. |
+| `--version` | Show the version and exit. |
+| `--describe` | Print a JSON description of the command (capabilities, outputs, exit statuses) and exit. |
+
+### Output
+
+Standard output carries only `signal` records, one per line:
+
+```json
+{"event":"signal","timestamp":"2026-12-09T01:23:45.678901234Z","signal":"USR1"}
+```
+
+`timestamp` is the time `sigtap` received the signal (UTC, RFC 3339 with nanoseconds), not the time the line was written. Judge freshness by `timestamp`, not by when the line arrives.
+
+### Coalescing
+
+Receiving and writing are decoupled, so a slow reader never stops `sigtap` from receiving signals:
+
+- The line being written is never changed.
+- At most one notification per signal waits to be written. A newer signal of the same kind replaces the waiting one (keeping the newer timestamp). Different signals do not affect each other.
+- Waiting notifications are written oldest first.
+
+The number of lines is therefore not the number of signals sent. The kernel and the Go runtime also coalesce signals.
+
+### Readiness
+
+Signals sent before `sigtap` is ready are lost. `sigtap` is ready when the PID file exists (`--pidfile`) or when the `ready` event has been written (`--events-fd`). Always send signals to the PID read from the PID file.
+
+### Events (`--events-fd`)
+
+```json
+{"event":"ready","timestamp":"...","pid":12345,"signals":["USR1"]}
+{"event":"shutdown","timestamp":"...","reason":"signal","signal":"TERM"}
+```
+
+`reason` is `signal` (with `signal` set to `TERM`, `INT` or `HUP`), `broken-pipe` or `io-error`.
+
+The descriptor must be a FIFO or socket opened for writing with `O_NONBLOCK` already set; otherwise `sigtap` exits with status 2. Event writes never block: if a write fails, events are disabled and a single warning is printed on standard error. `sigtap` keeps running. `sigtap` does not change the flags of the descriptor it is given.
+
+### Termination
+
+| Cause | Behavior |
+|---|---|
+| `SIGTERM`, `SIGINT`, `SIGHUP` | Writes the `shutdown` event, removes the PID file without waiting for standard output, then terminates by the same signal. |
+| Reader of standard output closed | Exits 0 at the next write. Until then the PID file may remain. |
+| Other write error on standard output | Exits 1. |
+
+`sigtap` never reads standard input.
+
+### Exit status
+
+| Status | Meaning |
+|---|---|
+| 0 | The reader of standard output went away, or a metadata option (`--help`, `--version`, `--describe`) |
+| 1 | Write error on standard output other than a broken pipe |
+| 2 | Invalid arguments, unsupported OS, PID file creation failure, or an unusable `--events-fd` |
+| signal | Terminated by `SIGTERM`, `SIGINT` or `SIGHUP` |
+
+## Non-goals
+
+`sigtap` does not count signals, apply thresholds or time windows, detect idleness, run commands, or identify the sender. Combine it with other tools for those.
+
+## License
+
+[MIT](LICENSE)
