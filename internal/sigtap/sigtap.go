@@ -49,8 +49,8 @@ Options:
                    --pidfile=PATH for a PATH that could be read as an option,
                    for example --pidfile=-h.
   --events-fd N    Write "ready" and "shutdown" events as JSON lines to the
-                   inherited descriptor N (N >= 3; a FIFO or socket that is
-                   writable and O_NONBLOCK). Events are best-effort: after a
+                   inherited descriptor N (3 <= N <= 2147483647; a FIFO or
+                   socket that is writable and O_NONBLOCK). Events are best-effort: after a
                    failed write they stop and one warning is printed. Not
                    supported on OpenBSD or AIX.
   -h, --help       Print this help and exit.

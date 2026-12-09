@@ -50,7 +50,7 @@ sigtap --describe
 | Option | Description |
 |---|---|
 | `--pidfile PATH` | Publish the PID of `sigtap` at `PATH` once it is ready to receive signals, and remove it on exit. Fails (exit 2) if anything already exists at `PATH`. |
-| `--events-fd N` | Write lifecycle events (`ready`, `shutdown`) as JSONL to file descriptor `N` (best-effort, see below). Not available on OpenBSD or AIX. |
+| `--events-fd N` | Write lifecycle events (`ready`, `shutdown`) as JSONL to file descriptor `N` (3 to 2147483647; best-effort, see below). Not available on OpenBSD or AIX. |
 | `-h`, `--help` | Show help and exit. |
 | `--version` | Show the version and exit. |
 | `--describe` | Print a JSON description of the command (capabilities, outputs, exit statuses) and exit. |
