@@ -45,7 +45,7 @@ Options:
                    inherited descriptor N (N >= 3; a FIFO or socket that is
                    writable and O_NONBLOCK). Events are best-effort: after a
                    failed write they stop and one warning is printed. Not
-                   supported on OpenBSD.
+                   supported on OpenBSD or AIX.
   -h, --help       Print this help and exit.
   --version        Print the version and exit.
   --describe       Print a JSON description of this tool and exit.

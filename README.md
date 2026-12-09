@@ -50,7 +50,7 @@ sigtap --describe
 | Option | Description |
 |---|---|
 | `--pidfile PATH` | Publish the PID of `sigtap` at `PATH` once it is ready to receive signals, and remove it on exit. Fails (exit 2) if anything already exists at `PATH`. |
-| `--events-fd N` | Write lifecycle events (`ready`, `shutdown`) as JSONL to file descriptor `N` (best-effort, see below). Not available on OpenBSD. |
+| `--events-fd N` | Write lifecycle events (`ready`, `shutdown`) as JSONL to file descriptor `N` (best-effort, see below). Not available on OpenBSD or AIX. |
 | `-h`, `--help` | Show help and exit. |
 | `--version` | Show the version and exit. |
 | `--describe` | Print a JSON description of the command (capabilities, outputs, exit statuses) and exit. |
@@ -101,7 +101,7 @@ The parent directory is not created.
 
 The descriptor must be a FIFO or socket opened for writing with `O_NONBLOCK` already set; otherwise `sigtap` exits with status 2. Event writes never block: if a write fails, events are disabled and a single warning is printed on standard error. `sigtap` keeps running. `sigtap` does not change the status flags (such as `O_NONBLOCK`) of the descriptor it is given; it sets close-on-exec on it.
 
-`--events-fd` is not supported on OpenBSD: it is rejected with exit status 2 there.
+`--events-fd` is not supported on OpenBSD or AIX: it is rejected with exit status 2 there.
 
 ### Termination
 

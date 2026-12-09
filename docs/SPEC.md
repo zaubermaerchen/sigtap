@@ -57,7 +57,7 @@ sigtap は次のことをしない。必要なら後段のツールで行う。
 - Unix 系 OS のみ（Linux、macOS など）。
 - それ以外の OS では、メタ情報オプション（C1）を除き、起動前検証の誤りとして 2 で終了する。
 - それ以外の OS でも `--describe` は共通のフィールドを返す。ただし、その環境で使えない機能は `capabilities` に含めない（§7）。
-- OpenBSD では `--events-fd` を提供しない。指定された場合は、起動前検証の誤りとして理由を標準エラー出力に書き、2 で終了する。PID ファイルとシグナルの受信は提供する。OpenBSD の Go の `syscall` パッケージは、`--events-fd` の検証に使う `fcntl(2)` の直接の呼び出しに `ENOSYS` を返す（OpenBSD 7.5 で間接システムコールが廃止されたため）。OpenBSD で必要になった場合は、`golang.org/x/sys/unix` の追加と実機での検証をあわせて検討する。
+- OpenBSD と AIX では `--events-fd` を提供しない。指定された場合は、起動前検証の誤りとして理由を標準エラー出力に書き、2 で終了する。PID ファイルとシグナルの受信は提供する。これらの OS の Go の `syscall` パッケージでは、`--events-fd` の検証に使う `fcntl(2)` を直接呼び出せないためである（OpenBSD は `ENOSYS` を返す。OpenBSD 7.5 で間接システムコールが廃止されたため。AIX の `syscall.Syscall` は常に `EINVAL` を返す）。これらの OS で必要になった場合は、`golang.org/x/sys/unix` の追加と実機での検証をあわせて検討する。
 
 ## 3. コマンドライン
 
@@ -199,7 +199,7 @@ sigtap は、シグナルの受信と主出力への書き込みを分ける。�
 
 ## 7. `--describe`
 
-共通仕様 C2 に従う。トップレベルは `schema_version`、`name`、`version` を平たく置き、共通仕様 v1 の確定までは `interface_version` を出力しない。Unix 系 OS では、`capabilities` に `{"pidfile": true, "events_fd": {"profile": "best-effort"}}` を含める（共通仕様 付録A-3 の案）。OpenBSD では `events_fd` を含めない（§2）。Unix 以外の OS では、通常の起動ができないので、`pidfile` と `events_fd` を含めない（`capabilities` は空のオブジェクトにする）。そのほかの内容（購読できるシグナル、出力の形式、終了コードなど）は実装時に既存ツールの `--describe` の構造を参考に決める。
+共通仕様 C2 に従う。トップレベルは `schema_version`、`name`、`version` を平たく置き、共通仕様 v1 の確定までは `interface_version` を出力しない。Unix 系 OS では、`capabilities` に `{"pidfile": true, "events_fd": {"profile": "best-effort"}}` を含める（共通仕様 付録A-3 の案）。OpenBSD と AIX では `events_fd` を含めない（§2）。Unix 以外の OS では、通常の起動ができないので、`pidfile` と `events_fd` を含めない（`capabilities` は空のオブジェクトにする）。そのほかの内容（購読できるシグナル、出力の形式、終了コードなど）は実装時に既存ツールの `--describe` の構造を参考に決める。
 
 ## 8. 終了コード
 

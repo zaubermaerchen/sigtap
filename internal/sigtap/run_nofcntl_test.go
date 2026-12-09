@@ -1,10 +1,10 @@
-//go:build openbsd
+//go:build openbsd || aix
 
 package sigtap
 
-// This file tests that OpenBSD rejects --events-fd before any side effect,
-// because raw fcntl(2) system calls return ENOSYS there. It can only be
-// compile-checked from a non-OpenBSD host.
+// This file tests that OpenBSD and AIX reject --events-fd before any side
+// effect, because raw fcntl(2) calls do not work there. It can only be
+// compile-checked from another host.
 
 import (
 	"bytes"
@@ -14,7 +14,7 @@ import (
 	"testing"
 )
 
-func TestEventsFDIsRejectedOnOpenBSD(t *testing.T) {
+func TestEventsFDIsRejectedWithoutFcntl(t *testing.T) {
 	pid := filepath.Join(t.TempDir(), "sigtap.pid")
 	var stdout, stderr bytes.Buffer
 	code := Main([]string{"--pidfile", pid, "--events-fd", "3", "USR1"}, &stdout, &stderr)

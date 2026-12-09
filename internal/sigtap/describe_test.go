@@ -64,8 +64,8 @@ func TestHelpShowsDashPrefixedPidfileForm(t *testing.T) {
 	if !strings.Contains(out, "--pidfile=-h") {
 		t.Errorf("help does not show the --pidfile=-h form:\n%s", out)
 	}
-	if !strings.Contains(out, "OpenBSD") {
-		t.Errorf("help does not note that --events-fd is unsupported on OpenBSD:\n%s", out)
+	if !strings.Contains(out, "OpenBSD or AIX") {
+		t.Errorf("help does not note that --events-fd is unsupported on OpenBSD or AIX:\n%s", out)
 	}
 }
 
