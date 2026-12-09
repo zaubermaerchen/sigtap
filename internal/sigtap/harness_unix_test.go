@@ -16,6 +16,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -230,7 +231,7 @@ type procOpts struct {
 	recv      bool
 	take      bool
 	inject    bool
-	termSelf  string // "startup" or "pidfile-failure"
+	termSelf  string // "startup", "pidfile-failure" or "pidfile-create-failure"
 	events    *eventsPipe
 	extra     []*os.File // ExtraFiles when events is nil (fd 3, 4, ...)
 	ignoreHUP bool
@@ -257,6 +258,11 @@ type proc struct {
 // running; it does not wait for readiness (see waitPidfile and waitReady).
 func start(t *testing.T, o procOpts) *proc {
 	t.Helper()
+	if !eventsFDSupported && (o.events != nil || slices.ContainsFunc(o.args, func(a string) bool {
+		return a == "--events-fd" || strings.HasPrefix(a, "--events-fd=")
+	})) {
+		t.Skip("--events-fd is not supported on this platform")
+	}
 	p := &proc{t: t, stderr: &syncBuffer{}, done: make(chan struct{})}
 
 	env := append(os.Environ(), envMain+"=1")

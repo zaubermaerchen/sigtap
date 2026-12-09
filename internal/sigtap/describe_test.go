@@ -17,17 +17,61 @@ const describeUnix = `{"schema_version":1,"name":"sigtap","version":"v9.9.9","ca
 const describeOther = `{"schema_version":1,"name":"sigtap","version":"v9.9.9","capabilities":{},"signals":["USR1","USR2"],"stdout":{"format":"jsonl","events":["signal"]},"events_fd":{"format":"jsonl","events":["ready","shutdown"]},"exit_status":{"0":"broken pipe on stdout, or a metadata option","1":"stdout write error other than broken pipe","2":"invalid arguments or startup failure"}}` + "\n"
 
 func TestDescribeJSON(t *testing.T) {
-	if got := string(describeJSON("v9.9.9", true)); got != describeUnix {
+	if got := string(describeJSON("v9.9.9", true, true)); got != describeUnix {
 		t.Errorf("supported platform:\n got %s\nwant %s", got, describeUnix)
 	}
-	if got := string(describeJSON("v9.9.9", false)); got != describeOther {
+	if got := string(describeJSON("v9.9.9", false, false)); got != describeOther {
 		t.Errorf("unsupported platform:\n got %s\nwant %s", got, describeOther)
+	}
+}
+
+func TestDescribeListsOnlyWorkingCapabilities(t *testing.T) {
+	var doc struct {
+		Capabilities map[string]any `json:"capabilities"`
+	}
+	if err := json.Unmarshal(describeJSON("v1", true, false), &doc); err != nil {
+		t.Fatal(err)
+	}
+	if doc.Capabilities["pidfile"] != true {
+		t.Errorf("capabilities = %v, want pidfile", doc.Capabilities)
+	}
+	if _, ok := doc.Capabilities["events_fd"]; ok {
+		t.Errorf("capabilities = %v, must not list events_fd", doc.Capabilities)
+	}
+}
+
+func TestDescribeFollowsPlatformConstants(t *testing.T) {
+	code, out, _ := runMain("--describe")
+	if code != 0 {
+		t.Fatalf("code = %d", code)
+	}
+	var doc struct {
+		Capabilities map[string]any `json:"capabilities"`
+	}
+	if err := json.Unmarshal([]byte(out), &doc); err != nil {
+		t.Fatal(err)
+	}
+	if got := doc.Capabilities["pidfile"] == true; got != platformSupported {
+		t.Errorf("pidfile capability = %v, platformSupported = %v", got, platformSupported)
+	}
+	if _, got := doc.Capabilities["events_fd"]; got != eventsFDSupported {
+		t.Errorf("events_fd capability = %v, eventsFDSupported = %v", got, eventsFDSupported)
+	}
+}
+
+func TestHelpShowsDashPrefixedPidfileForm(t *testing.T) {
+	_, out, _ := runMain("--help")
+	if !strings.Contains(out, "--pidfile=-h") {
+		t.Errorf("help does not show the --pidfile=-h form:\n%s", out)
+	}
+	if !strings.Contains(out, "OpenBSD") {
+		t.Errorf("help does not note that --events-fd is unsupported on OpenBSD:\n%s", out)
 	}
 }
 
 func TestDescribeHasCommonFields(t *testing.T) {
 	var doc map[string]any
-	if err := json.Unmarshal(describeJSON("v1", true), &doc); err != nil {
+	if err := json.Unmarshal(describeJSON("v1", true, true), &doc); err != nil {
 		t.Fatal(err)
 	}
 	for _, key := range []string{"schema_version", "name", "version", "capabilities"} {

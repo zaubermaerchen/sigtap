@@ -461,6 +461,9 @@ func TestEventsFDValidation(t *testing.T) {
 }
 
 func TestEventsFDDoesNotChangeCallerFlags(t *testing.T) {
+	// FD_CLOEXEC on the caller's descriptor is per descriptor and is checked
+	// in-process by TestOpenEventsFDSetsCloexecOnCallersDescriptor; here the
+	// shared status flags (O_NONBLOCK) must stay as the caller set them.
 	ev := newEventsPipe(t)
 	// A second descriptor on the same open file description lets the test see
 	// the flags the caller's descriptor ends up with.
@@ -535,6 +538,33 @@ func TestPidfileFailureIgnoresLateTermination(t *testing.T) {
 	}
 	if got, _ := os.ReadFile(pid); string(got) != "existing\n" {
 		t.Fatalf("existing file was modified: %q", got)
+	}
+}
+
+func TestPidfileFailureLosesToEarlierTermination(t *testing.T) {
+	pid := pidfilePath(t)
+	if err := os.WriteFile(pid, []byte("existing\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ev := newEventsPipe(t)
+	// SIGTERM is delivered after Create failed and is fully handled by the
+	// watcher before the failure path claims the exit, so the signal decides
+	// the outcome: re-raised, not exit status 2.
+	p := start(t, procOpts{args: []string{"--pidfile", pid, "--events-fd", "3", "USR1"}, events: ev, termSelf: "pidfile-create-failure"})
+
+	p.expectSignaled(syscall.SIGTERM)
+	rest := p.events.rest()
+	if len(rest) != 1 {
+		t.Fatalf("events = %q, want exactly shutdown (no ready)", rest)
+	}
+	if sd := parseEvent(t, rest[0]); sd.Event != "shutdown" || sd.Reason != "signal" || sd.Signal != "TERM" {
+		t.Fatalf("shutdown = %+v", sd)
+	}
+	if rest := p.stdout.rest(); len(rest) != 0 {
+		t.Fatalf("stdout = %q, want empty", rest)
+	}
+	if got, _ := os.ReadFile(pid); string(got) != "existing\n" {
+		t.Fatalf("existing file was modified or removed: %q", got)
 	}
 }
 

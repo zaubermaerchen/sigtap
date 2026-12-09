@@ -24,7 +24,7 @@ const (
 	envRecv   = "SIGTAP_TEST_RECV_FIFO"   // receiver reports "NAME TIMESTAMP" after each reception
 	envTake   = "SIGTAP_TEST_TAKE_FIFO"   // writer reports "NAME TIMESTAMP" after taking a notification
 	envInject = "SIGTAP_TEST_INJECT_USR1" // "1": send USR1 to self between receiver start and pidfile creation
-	envTerm   = "SIGTAP_TEST_TERM_SELF"   // "startup" or "pidfile-failure": send SIGTERM to self at that point
+	envTerm   = "SIGTAP_TEST_TERM_SELF"   // "startup", "pidfile-failure" or "pidfile-create-failure": send SIGTERM to self at that point
 )
 
 func TestMain(m *testing.M) {
@@ -135,6 +135,8 @@ func childMain() int {
 			hookStartup = termSelf
 		case "pidfile-failure":
 			hookPidfileFailed = termSelf
+		case "pidfile-create-failure":
+			hookPidfileCreateFailed = termSelf
 		}
 	}
 

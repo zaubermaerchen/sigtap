@@ -45,10 +45,12 @@ sigtap --describe
 
 `SIGNAL` is `USR1`, `SIGUSR1`, `USR2` or `SIGUSR2` (uppercase; numbers are not accepted). At least one is required, and each signal may be given only once.
 
+`-h` and `--help` show help wherever they appear before `--`. To use such a path as the PID file, write it as `--pidfile=PATH` (for example `--pidfile=-h`).
+
 | Option | Description |
 |---|---|
 | `--pidfile PATH` | Publish the PID of `sigtap` at `PATH` once it is ready to receive signals, and remove it on exit. Fails (exit 2) if anything already exists at `PATH`. |
-| `--events-fd N` | Write lifecycle events (`ready`, `shutdown`) as JSONL to file descriptor `N` (best-effort, see below). |
+| `--events-fd N` | Write lifecycle events (`ready`, `shutdown`) as JSONL to file descriptor `N` (best-effort, see below). Not available on OpenBSD. |
 | `-h`, `--help` | Show help and exit. |
 | `--version` | Show the version and exit. |
 | `--describe` | Print a JSON description of the command (capabilities, outputs, exit statuses) and exit. |
@@ -75,7 +77,7 @@ The number of lines is therefore not the number of signals sent. The kernel and 
 
 ### Readiness
 
-Signals sent before `sigtap` is ready are lost. `sigtap` is ready when the PID file exists (`--pidfile`) or when the `ready` event has been written (`--events-fd`). Always send signals to the PID read from the PID file.
+What happens to a signal sent before `sigtap` is ready is not guaranteed: it may be ignored, and very early during startup `SIGUSR1`/`SIGUSR2` may even terminate the process. `sigtap` is ready when the PID file exists (`--pidfile`) or when the `ready` event has been written (`--events-fd`). Wait for one of them, and send signals to the PID read from the PID file.
 
 ### PID file (`--pidfile`)
 
@@ -97,7 +99,9 @@ The parent directory is not created.
 
 `reason` is `signal` (with `signal` set to `TERM`, `INT` or `HUP`), `broken-pipe` or `io-error`.
 
-The descriptor must be a FIFO or socket opened for writing with `O_NONBLOCK` already set; otherwise `sigtap` exits with status 2. Event writes never block: if a write fails, events are disabled and a single warning is printed on standard error. `sigtap` keeps running. `sigtap` does not change the flags of the descriptor it is given.
+The descriptor must be a FIFO or socket opened for writing with `O_NONBLOCK` already set; otherwise `sigtap` exits with status 2. Event writes never block: if a write fails, events are disabled and a single warning is printed on standard error. `sigtap` keeps running. `sigtap` does not change the status flags (such as `O_NONBLOCK`) of the descriptor it is given; it sets close-on-exec on it.
+
+`--events-fd` is not supported on OpenBSD: it is rejected with exit status 2 there.
 
 ### Termination
 
@@ -106,6 +110,10 @@ The descriptor must be a FIFO or socket opened for writing with `O_NONBLOCK` alr
 | `SIGTERM`, `SIGINT`, `SIGHUP` | Writes the `shutdown` event, removes the PID file without waiting for standard output, then terminates by the same signal. |
 | Reader of standard output closed | Exits 0 at the next write. Until then the PID file may remain. |
 | Other write error on standard output | Exits 1. |
+
+Termination signals do not wait for standard output, so a notification taken for writing just before cleanup started may still be written, or be cut off. Warnings on standard error (for example, a failure to remove the PID file) may be lost when `sigtap` ends by a signal.
+
+If several causes overlap, the first one to start cleanup decides how `sigtap` ends.
 
 `sigtap` never reads standard input.
 

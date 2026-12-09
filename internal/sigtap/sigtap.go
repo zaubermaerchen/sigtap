@@ -38,11 +38,14 @@ newer one replaces it. The timestamp is the time sigtap received the signal.
 Options:
   --pidfile PATH   Create a PID file once sigtap is ready to receive signals,
                    and remove it on exit. An existing path is an error. The
-                   directory must be writable only by the current user.
+                   directory must be writable only by the current user. Use
+                   --pidfile=PATH for a PATH that could be read as an option,
+                   for example --pidfile=-h.
   --events-fd N    Write "ready" and "shutdown" events as JSON lines to the
                    inherited descriptor N (N >= 3; a FIFO or socket that is
                    writable and O_NONBLOCK). Events are best-effort: after a
-                   failed write they stop and one warning is printed.
+                   failed write they stop and one warning is printed. Not
+                   supported on OpenBSD.
   -h, --help       Print this help and exit.
   --version        Print the version and exit.
   --describe       Print a JSON description of this tool and exit.
@@ -72,7 +75,7 @@ func Main(args []string, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintf(stdout, "sigtap %s\n", currentVersion())
 		return exitOK
 	case modeDescribe:
-		_, _ = stdout.Write(describeJSON(currentVersion(), platformSupported))
+		_, _ = stdout.Write(describeJSON(currentVersion(), platformSupported, eventsFDSupported))
 		return exitOK
 	}
 	return run(opts, stdout, stderr)

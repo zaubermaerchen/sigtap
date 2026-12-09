@@ -40,9 +40,10 @@ type describeExitStatus struct {
 	Two  string `json:"2"`
 }
 
-// describeJSON returns the --describe output, one JSON line. supported says
-// whether --pidfile and --events-fd work on this platform.
-func describeJSON(version string, supported bool) []byte {
+// describeJSON returns the --describe output, one JSON line. pidfile and
+// eventsFD say whether --pidfile and --events-fd work on this platform; only
+// the capabilities that work are listed.
+func describeJSON(version string, pidfile, eventsFD bool) []byte {
 	doc := describeDoc{
 		SchemaVersion: 1,
 		Name:          "sigtap",
@@ -56,8 +57,9 @@ func describeJSON(version string, supported bool) []byte {
 			Two:  "invalid arguments or startup failure",
 		},
 	}
-	if supported {
-		doc.Capabilities = describeCaps{Pidfile: true, EventsFD: &describeEventsFDCap{Profile: "best-effort"}}
+	doc.Capabilities.Pidfile = pidfile
+	if eventsFD {
+		doc.Capabilities.EventsFD = &describeEventsFDCap{Profile: "best-effort"}
 	}
 	return encodeLine(doc)
 }

@@ -11,7 +11,10 @@ import (
 	"io"
 )
 
-const platformSupported = false
+const (
+	platformSupported = false
+	eventsFDSupported = false
+)
 
 func run(_ options, _, stderr io.Writer) int {
 	_, _ = fmt.Fprintln(stderr, "sigtap: this platform is not supported; only --help, --version and --describe work (Unix-like systems only)")

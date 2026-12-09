@@ -43,6 +43,10 @@ var (
 	// hookAfterTake runs in the writer after it took a notification and before
 	// it writes it, so a test can hold a notification in flight.
 	hookAfterTake func(n notification)
+	// hookPidfileCreateFailed runs right after PID file creation failed and
+	// before the failure path claims the exit, so a test can let a termination
+	// signal claim it first.
+	hookPidfileCreateFailed func()
 	// hookPidfileFailed runs after PID file creation failed and before the
 	// diagnostics are flushed, so a test can deliver a signal in that window.
 	hookPidfileFailed func()
@@ -109,6 +113,10 @@ func run(opts options, stdout, stderr io.Writer) int {
 
 	// 1. Validation, before any side effect (C3). The PID file path is made
 	// absolute now so later chdir calls cannot move it (O1, G6).
+	if opts.eventsFDSet && !eventsFDSupported {
+		usageError(stderr, errors.New("--events-fd is not supported on this platform"))
+		return exitUsage
+	}
 	if opts.pidfileSet {
 		abs, err := filepath.Abs(opts.pidfile)
 		if err != nil {
@@ -169,10 +177,22 @@ func run(opts options, stdout, stderr io.Writer) int {
 	if opts.pidfileSet {
 		ok, err := r.lc.publish(opts.pidfile)
 		if err != nil {
-			// The run is over: a termination signal arriving while the
-			// diagnostic is flushed must not emit a shutdown event or change
-			// the exit status 2 (nothing was started, so nothing to clean up).
-			r.finished.Do(func() { r.ending.Store(true) })
+			if hookPidfileCreateFailed != nil {
+				hookPidfileCreateFailed()
+			}
+			// Claim the exit: a termination signal arriving after this point
+			// while the diagnostic is flushed must not emit a shutdown event
+			// or change the exit status 2 (nothing was started, so nothing to
+			// clean up). If the termination watcher claimed it first, the
+			// signal decides the exit and is re-raised (C4.1), not status 2.
+			claimed := false
+			r.finished.Do(func() { r.ending.Store(true); claimed = true })
+			if !claimed {
+				// Report the failure anyway; on the signal path it may be lost
+				// (docs/SPEC.md §5.2).
+				r.diag(fmt.Sprintf("cannot create pidfile: %v", err))
+				return r.wait()
+			}
 			r.diag(fmt.Sprintf("cannot create pidfile: %v", err))
 			if hookPidfileFailed != nil {
 				hookPidfileFailed()

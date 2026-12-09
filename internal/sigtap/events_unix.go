@@ -24,19 +24,13 @@ type eventSink struct {
 	warn func(msg string) // must not block; called with mu held
 }
 
-func getFlags(fd int) (int, error) {
-	flags, _, errno := syscall.Syscall(syscall.SYS_FCNTL, uintptr(fd), syscall.F_GETFL, 0)
-	if errno != 0 {
-		return 0, errno
-	}
-	return int(flags), nil
-}
-
 // openEventsFD validates descriptor n and returns a sink writing to a
 // duplicate of it. The caller's descriptor is neither modified nor closed:
 // O_NONBLOCK belongs to the shared open file description, so only the caller
-// may set it (C7). The duplicate is close-on-exec; sigtap starts no children,
-// so syscall.ForkLock is not needed.
+// may set it (C7). The duplicate is close-on-exec, and so is the caller's
+// descriptor n, as a guard for interface spec G5 (FD_CLOEXEC is a per-descriptor
+// flag, so this does not touch the status flags of the shared description).
+// sigtap starts no children, so syscall.ForkLock is not needed.
 func openEventsFD(n int, warn func(string)) (*eventSink, error) {
 	bad := func(format string, a ...any) (*eventSink, error) {
 		return nil, fmt.Errorf("--events-fd %d: %s", n, fmt.Sprintf(format, a...))
@@ -65,6 +59,7 @@ func openEventsFD(n int, warn func(string)) (*eventSink, error) {
 		return bad("%v", err)
 	}
 	syscall.CloseOnExec(fd)
+	syscall.CloseOnExec(n)
 	return &eventSink{fd: fd, warn: warn}, nil
 }
 
