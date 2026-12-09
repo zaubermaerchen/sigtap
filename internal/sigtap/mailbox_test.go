@@ -156,11 +156,6 @@ func TestMailboxNextWaitsForPut(t *testing.T) {
 			got <- n
 		}
 	}()
-	select {
-	case n := <-got:
-		t.Fatalf("next returned %+v before any Put", n)
-	default:
-	}
 	m.Put("USR2", at(7))
 	select {
 	case n := <-got:

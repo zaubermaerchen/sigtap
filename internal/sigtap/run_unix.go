@@ -43,6 +43,13 @@ var (
 	// hookAfterTake runs in the writer after it took a notification and before
 	// it writes it, so a test can hold a notification in flight.
 	hookAfterTake func(n notification)
+	// hookPidfileFailed runs after PID file creation failed and before the
+	// diagnostics are flushed, so a test can deliver a signal in that window.
+	hookPidfileFailed func()
+	// hookTerminated runs in the termination watcher after it handled a
+	// termination signal, whether or not that signal decided the exit, so a
+	// test can wait for observable evidence that the signal was processed.
+	hookTerminated func()
 )
 
 const (
@@ -92,6 +99,13 @@ type runner struct {
 
 func run(opts options, stdout, stderr io.Writer) int {
 	r := &runner{stdout: stdout, stderr: stderr, opts: opts, mb: newMailbox(), exitCh: make(chan outcome, 1)}
+
+	// signal.Notify with an empty list subscribes to every signal (G2), so
+	// refuse before any side effect. parseArgs already requires a SIGNAL.
+	if len(opts.signals) == 0 {
+		usageError(stderr, errors.New("no SIGNAL to subscribe to"))
+		return exitUsage
+	}
 
 	// 1. Validation, before any side effect (C3). The PID file path is made
 	// absolute now so later chdir calls cannot move it (O1, G6).
@@ -155,7 +169,14 @@ func run(opts options, stdout, stderr io.Writer) int {
 	if opts.pidfileSet {
 		ok, err := r.lc.publish(opts.pidfile)
 		if err != nil {
+			// The run is over: a termination signal arriving while the
+			// diagnostic is flushed must not emit a shutdown event or change
+			// the exit status 2 (nothing was started, so nothing to clean up).
+			r.finished.Do(func() { r.ending.Store(true) })
 			r.diag(fmt.Sprintf("cannot create pidfile: %v", err))
+			if hookPidfileFailed != nil {
+				hookPidfileFailed()
+			}
 			r.flushDiag()
 			return exitUsage
 		}
@@ -203,6 +224,13 @@ func (r *runner) write() {
 		if hookAfterTake != nil {
 			hookAfterTake(n)
 		}
+		// Notifications still pending when termination began are discarded
+		// (docs/SPEC.md §5.2); the check is only best-effort against the
+		// exit that is already under way.
+		if r.ending.Load() {
+			r.mb.done()
+			return
+		}
 		_, err := r.stdout.Write(newSignalRecord(n))
 		r.mb.done()
 		if err == nil {
@@ -221,6 +249,9 @@ func (r *runner) write() {
 func (r *runner) watchTermination(ch <-chan os.Signal) {
 	s := (<-ch).(syscall.Signal)
 	r.finish(outcome{sig: s}, reasonSignal, termNames[s], "")
+	if hookTerminated != nil {
+		hookTerminated()
+	}
 }
 
 // finish runs the single exit path: the shutdown event, then PID file removal,

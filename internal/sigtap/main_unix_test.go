@@ -24,6 +24,7 @@ const (
 	envRecv   = "SIGTAP_TEST_RECV_FIFO"   // receiver reports "NAME TIMESTAMP" after each reception
 	envTake   = "SIGTAP_TEST_TAKE_FIFO"   // writer reports "NAME TIMESTAMP" after taking a notification
 	envInject = "SIGTAP_TEST_INJECT_USR1" // "1": send USR1 to self between receiver start and pidfile creation
+	envTerm   = "SIGTAP_TEST_TERM_SELF"   // "startup" or "pidfile-failure": send SIGTERM to self at that point
 )
 
 func TestMain(m *testing.M) {
@@ -104,6 +105,36 @@ func childMain() int {
 				fmt.Fprintln(os.Stderr, "test child: injected signal was not received")
 				os.Exit(70)
 			}
+		}
+	}
+
+	// The termination watcher reports through hookTerminated once it has
+	// processed the signal, so the hook can wait for that without sleeping.
+	if point := os.Getenv(envTerm); point != "" {
+		handled := make(chan struct{}, 1)
+		hookTerminated = func() {
+			select {
+			case handled <- struct{}{}:
+			default:
+			}
+		}
+		termSelf := func() {
+			if err := syscall.Kill(os.Getpid(), syscall.SIGTERM); err != nil {
+				fmt.Fprintln(os.Stderr, "test child:", err)
+				os.Exit(70)
+			}
+			select {
+			case <-handled:
+			case <-time.After(10 * time.Second):
+				fmt.Fprintln(os.Stderr, "test child: injected SIGTERM was not handled")
+				os.Exit(70)
+			}
+		}
+		switch point {
+		case "startup":
+			hookStartup = termSelf
+		case "pidfile-failure":
+			hookPidfileFailed = termSelf
 		}
 	}
 

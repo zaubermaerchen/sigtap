@@ -401,7 +401,12 @@ func TestEventsFDClosedReaderDisablesEvents(t *testing.T) {
 }
 
 func TestEventsFDValidation(t *testing.T) {
-	regular, err := os.Create(filepath.Join(t.TempDir(), "regular"))
+	// Each case is built so that it fails only at the check named by want:
+	// the earlier checks (type, access mode, O_NONBLOCK) must pass for it.
+	// os.File values are created while the descriptor is blocking and made
+	// non-blocking afterwards, so os/exec does not reset the mode.
+	regularPath := filepath.Join(t.TempDir(), "regular")
+	regular, err := os.OpenFile(regularPath, os.O_WRONLY|os.O_CREATE|syscall.O_NONBLOCK, 0o600)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -412,19 +417,26 @@ func TestEventsFDValidation(t *testing.T) {
 	defer blocking.Close()
 	defer syscall.Close(blockingR)
 
-	readOnly := newEventsPipe(t)
+	readR, readW := newPipe(t)
+	readEnd := os.NewFile(uintptr(readR), "nonblocking-r")
+	defer readEnd.Close()
+	defer syscall.Close(readW)
+	if err := syscall.SetNonblock(readR, true); err != nil {
+		t.Fatal(err)
+	}
 
 	cases := []struct {
 		name  string
 		args  []string
 		extra []*os.File
+		want  string // stderr substring of the intended check
 	}{
-		{"regular file", []string{"--events-fd", "3"}, []*os.File{regular}},
-		{"blocking pipe", []string{"--events-fd", "3"}, []*os.File{blocking}},
-		{"read end of a pipe", []string{"--events-fd", "3"}, []*os.File{readOnly.read}},
-		{"descriptor not open", []string{"--events-fd", "9"}, nil},
-		{"below 3", []string{"--events-fd", "2"}, nil},
-		{"non-numeric", []string{"--events-fd", "abc"}, nil},
+		{"regular file", []string{"--events-fd", "3"}, []*os.File{regular}, "not a FIFO or socket"},
+		{"read end of a non-blocking pipe", []string{"--events-fd", "3"}, []*os.File{readEnd}, "not writable"},
+		{"blocking pipe write end", []string{"--events-fd", "3"}, []*os.File{blocking}, "O_NONBLOCK is not set"},
+		{"descriptor not open", []string{"--events-fd", "200"}, nil, "bad file descriptor"},
+		{"below 3", []string{"--events-fd", "2"}, nil, ">= 3"},
+		{"non-numeric", []string{"--events-fd", "abc"}, nil, "must be a decimal integer, got"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -438,8 +450,11 @@ func TestEventsFDValidation(t *testing.T) {
 			if rest := p.stdout.rest(); len(rest) != 0 {
 				t.Fatalf("stdout = %q, want empty", rest)
 			}
-			if !strings.HasPrefix(p.stderr.String(), "sigtap: ") {
-				t.Fatalf("stderr = %q, want a diagnostic", p.stderr.String())
+			if got := p.stderr.String(); !strings.HasPrefix(got, "sigtap: ") || !strings.Contains(got, tc.want) {
+				t.Fatalf("stderr = %q, want a diagnostic containing %q", got, tc.want)
+			}
+			if tc.name == "non-numeric" && strings.Contains(p.stderr.String(), ">= 3") {
+				t.Fatalf("stderr = %q, the non-numeric message must differ from the range one", p.stderr.String())
 			}
 		})
 	}
@@ -478,5 +493,99 @@ func TestEventsFDDoesNotChangeCallerFlags(t *testing.T) {
 	p.expectSignaled(syscall.SIGTERM)
 	if getfl()&syscall.O_NONBLOCK == 0 {
 		t.Fatal("O_NONBLOCK was cleared on the caller's open file description")
+	}
+}
+
+func TestWriterDiscardsPendingNotificationAfterTermination(t *testing.T) {
+	pid := pidfilePath(t)
+	p := start(t, procOpts{args: []string{"--pidfile", pid, "USR1"}, gate: "pending", recv: true})
+	waitPidfile(t, p, pid)
+
+	// The writer is held before it takes anything, so USR1 stays pending.
+	p.sendRecv(syscall.SIGUSR1, "USR1")
+	p.kill(syscall.SIGTERM)
+	// The pidfile is removed after termination has begun (docs/SPEC.md §5.2).
+	waitFor(t, "pidfile removal", func() bool { return !exists(pid) })
+	p.openGate(8)
+
+	// Depending on timing the process is already gone or the writer runs
+	// first; in both cases the pending notification must not be written.
+	p.expectSignaled(syscall.SIGTERM)
+	if rest := p.stdout.rest(); len(rest) != 0 {
+		t.Fatalf("stdout after termination = %q, want no record", rest)
+	}
+}
+
+func TestPidfileFailureIgnoresLateTermination(t *testing.T) {
+	pid := pidfilePath(t)
+	if err := os.WriteFile(pid, []byte("existing\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ev := newEventsPipe(t)
+	// SIGTERM is delivered after Create failed and is processed by the
+	// watcher before the diagnostics are flushed and the process exits.
+	p := start(t, procOpts{args: []string{"--pidfile", pid, "--events-fd", "3", "USR1"}, events: ev, termSelf: "pidfile-failure"})
+
+	p.expectExited(2)
+	if rest := p.events.rest(); len(rest) != 0 {
+		t.Fatalf("events = %q, want none (no ready, no shutdown)", rest)
+	}
+	if rest := p.stdout.rest(); len(rest) != 0 {
+		t.Fatalf("stdout = %q, want empty", rest)
+	}
+	if got, _ := os.ReadFile(pid); string(got) != "existing\n" {
+		t.Fatalf("existing file was modified: %q", got)
+	}
+}
+
+func TestTerminationDuringStartupCreatesNoPidfile(t *testing.T) {
+	pid := pidfilePath(t)
+	ev := newEventsPipe(t)
+	// SIGTERM is delivered after the receiver started and before the pidfile
+	// is created; the hook returns once the termination cleanup has run.
+	p := start(t, procOpts{args: []string{"--pidfile", pid, "--events-fd", "3", "USR1"}, events: ev, termSelf: "startup"})
+
+	p.expectSignaled(syscall.SIGTERM)
+	if exists(pid) {
+		t.Fatal("pidfile exists after termination during startup")
+	}
+	if rest := p.stdout.rest(); len(rest) != 0 {
+		t.Fatalf("stdout = %q, want empty", rest)
+	}
+	rest := p.events.rest()
+	if len(rest) != 1 {
+		t.Fatalf("events = %q, want exactly shutdown (no ready)", rest)
+	}
+	if sd := parseEvent(t, rest[0]); sd.Event != "shutdown" || sd.Reason != "signal" || sd.Signal != "TERM" {
+		t.Fatalf("shutdown = %+v", sd)
+	}
+}
+
+func TestTerminationWhileStdoutWriteIsReallyBlocked(t *testing.T) {
+	// Stdout is a pipe filled to capacity with nobody reading, so the writer's
+	// write(2) blocks for good. It is filled with O_NONBLOCK set, which is
+	// cleared before the child starts.
+	r, w := newPipe(t)
+	if err := syscall.SetNonblock(w, true); err != nil {
+		t.Fatal(err)
+	}
+	fillPipe(t, w)
+	if err := syscall.SetNonblock(w, false); err != nil {
+		t.Fatal(err)
+	}
+	rf, wf := os.NewFile(uintptr(r), "stdout-r"), os.NewFile(uintptr(w), "stdout-w")
+	t.Cleanup(func() { rf.Close(); wf.Close() })
+
+	pid := pidfilePath(t)
+	p := start(t, procOpts{args: []string{"--pidfile", pid, "USR1"}, take: true, stdout: wf})
+	waitPidfile(t, p, pid)
+
+	p.kill(syscall.SIGUSR1)
+	p.take.next() // the writer took it and is writing (or about to); it cannot finish
+	p.kill(syscall.SIGTERM)
+
+	p.expectSignaled(syscall.SIGTERM)
+	if exists(pid) {
+		t.Fatal("pidfile was not removed")
 	}
 }

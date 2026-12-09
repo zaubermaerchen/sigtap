@@ -201,12 +201,15 @@ func newEventsPipe(t *testing.T) *eventsPipe {
 }
 
 // fill writes until the pipe returns EAGAIN, so the next event write fails.
-func (p *eventsPipe) fill(t *testing.T) {
+func (p *eventsPipe) fill(t *testing.T) { fillPipe(t, p.wfd) }
+
+// fillPipe fills the pipe write end wfd, which must be O_NONBLOCK, to capacity.
+func fillPipe(t *testing.T, wfd int) {
 	t.Helper()
 	chunk := make([]byte, 4096)
 	for size := len(chunk); size > 0; size /= 2 {
 		for {
-			_, err := syscall.Write(p.wfd, chunk[:size])
+			_, err := syscall.Write(wfd, chunk[:size])
 			if err == syscall.EAGAIN {
 				break
 			}
@@ -216,7 +219,7 @@ func (p *eventsPipe) fill(t *testing.T) {
 		}
 	}
 	// Single bytes cover a partially used last page.
-	if _, err := syscall.Write(p.wfd, []byte{0}); err != syscall.EAGAIN {
+	if _, err := syscall.Write(wfd, []byte{0}); err != syscall.EAGAIN {
 		t.Fatalf("pipe is not full: %v", err)
 	}
 }
@@ -227,6 +230,7 @@ type procOpts struct {
 	recv      bool
 	take      bool
 	inject    bool
+	termSelf  string // "startup" or "pidfile-failure"
 	events    *eventsPipe
 	extra     []*os.File // ExtraFiles when events is nil (fd 3, 4, ...)
 	ignoreHUP bool
@@ -286,6 +290,9 @@ func start(t *testing.T, o procOpts) *proc {
 	}
 	if o.inject {
 		env = append(env, envInject+"=1")
+	}
+	if o.termSelf != "" {
+		env = append(env, envTerm+"="+o.termSelf)
 	}
 
 	if o.ignoreHUP {

@@ -38,13 +38,23 @@ type options struct {
 // parseArgs returns the options for args, or a usage error.
 func parseArgs(args []string) (options, error) {
 	// -h and --help win over every other argument, including errors
-	// (interface spec C1). Arguments after "--" are SIGNALs, not options.
-	for _, a := range args {
+	// (interface spec C1). Arguments after "--" are SIGNALs, not options. The
+	// word after a bare --pidfile or --events-fd is that option's value, so a
+	// "--" there does not end the options, which keeps this scan consistent
+	// with the main loop below; "-h" there still prints help.
+	for i := 0; i < len(args); i++ {
+		a := args[i]
 		if a == "--" {
 			break
 		}
 		if a == "-h" || a == "--help" {
 			return options{mode: modeHelp}, nil
+		}
+		if (a == "--pidfile" || a == "--events-fd") && i+1 < len(args) {
+			if v := args[i+1]; v == "-h" || v == "--help" {
+				return options{mode: modeHelp}, nil
+			}
+			i++
 		}
 	}
 
@@ -144,13 +154,16 @@ func optionValue(args []string, i int, name string) (value string, last int, err
 }
 
 func parseFD(s string) (int, error) {
-	err := fmt.Errorf("--events-fd must be a decimal integer >= 3, got %q", s)
+	notDecimal := fmt.Errorf("--events-fd must be a decimal integer, got %q", s)
 	if s == "" || strings.Trim(s, "0123456789") != "" {
-		return 0, err
+		return 0, notDecimal
 	}
 	n, convErr := strconv.Atoi(s)
-	if convErr != nil || n < 3 {
-		return 0, err
+	if convErr != nil {
+		return 0, notDecimal
+	}
+	if n < 3 {
+		return 0, fmt.Errorf("--events-fd must be a decimal integer >= 3, got %q", s)
 	}
 	return n, nil
 }

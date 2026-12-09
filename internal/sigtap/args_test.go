@@ -35,6 +35,10 @@ func TestParseArgsValid(t *testing.T) {
 		{"help wins over errors", []string{"--bogus", "-h", "usr1"}, options{mode: modeHelp}},
 		{"help wins over version", []string{"--version", "--help"}, options{mode: modeHelp}},
 		{"help wins over a missing value", []string{"--pidfile", "--help"}, options{mode: modeHelp}},
+		{"help as the value of pidfile", []string{"--pidfile", "-h", "USR1"}, options{mode: modeHelp}},
+		{"help after a double dash taken as pidfile value", []string{"--pidfile", "--", "-h"}, options{mode: modeHelp}},
+		{"help after a double dash taken as events-fd value", []string{"--events-fd", "--", "--help"}, options{mode: modeHelp}},
+		{"double dash as pidfile value is not a terminator", []string{"--pidfile", "--", "USR1"}, options{pidfile: "--", pidfileSet: true, signals: []string{"USR1"}}},
 		{"version", []string{"--version"}, options{mode: modeVersion}},
 		{"describe", []string{"--describe"}, options{mode: modeDescribe}},
 	}
@@ -99,6 +103,7 @@ func TestParseArgsInvalid(t *testing.T) {
 		{"help with value", []string{"--help=1", "USR1"}, "unknown option"},
 		{"help after double dash is a signal", []string{"--", "--help"}, "unknown signal"},
 		{"short help after double dash is a signal", []string{"USR1", "--", "-h"}, "unknown signal"},
+		{"double dash after a pidfile that is itself a value terminates", []string{"--pidfile", "--pidfile", "--", "-h"}, "unknown signal"},
 		{"options after double dash are signals", []string{"--", "--pidfile", "p"}, "unknown signal"},
 	}
 	for _, tt := range tests {

@@ -61,7 +61,7 @@ Standard output carries only `signal` records, one per line:
 {"event":"signal","timestamp":"2026-12-09T01:23:45.678901234Z","signal":"USR1"}
 ```
 
-`timestamp` is the time `sigtap` received the signal (UTC, RFC 3339 with nanoseconds), not the time the line was written. Judge freshness by `timestamp`, not by when the line arrives.
+`timestamp` is the time `sigtap` received the signal (UTC, RFC 3339 with up to nanosecond precision; trailing zeros of the fraction are omitted), not the time the line was written. Judge freshness by `timestamp`, not by when the line arrives.
 
 ### Coalescing
 
@@ -76,6 +76,17 @@ The number of lines is therefore not the number of signals sent. The kernel and 
 ### Readiness
 
 Signals sent before `sigtap` is ready are lost. `sigtap` is ready when the PID file exists (`--pidfile`) or when the `ready` event has been written (`--events-fd`). Always send signals to the PID read from the PID file.
+
+### PID file (`--pidfile`)
+
+The PID file is created and removed with [lapid](https://github.com/zaubermaerchen/lapid):
+
+- The directory must be writable only by the user running `sigtap` (and root). In a directory others can write to, such as `/tmp`, another user can replace the file, and the guarantees below no longer hold. Use `RuntimeDirectory=` (systemd), `/run`, or `$XDG_RUNTIME_DIR`.
+- An existing file at the path is never overwritten. If a previous run left the file behind (for example after `SIGKILL`), the next start exits with status 2 until you remove it.
+- On exit, the file is removed only if it is still the one `sigtap` created.
+- The PID in a leftover file may have been reused by an unrelated process. Do not send signals to the PID in a file that may be stale.
+
+The parent directory is not created.
 
 ### Events (`--events-fd`)
 
