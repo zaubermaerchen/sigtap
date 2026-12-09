@@ -264,7 +264,7 @@ type procOpts struct {
 	take      bool
 	report    bool
 	inject    bool
-	termSelf  string // "startup", "hold-finish", "pidfile-failure" or "pidfile-create-failure"
+	termSelf  string // "startup", "hold-finish", "hold-ending", "pidfile-failure" or "pidfile-create-failure"
 	events    *eventsPipe
 	extra     []*os.File // ExtraFiles when events is nil (fd 3, 4, ...)
 	ignoreHUP bool

@@ -643,6 +643,45 @@ func TestPidfileIsNotCreatedOnceTerminationBegan(t *testing.T) {
 	}
 }
 
+func TestPidfileIsNotPublishedAfterTerminationBeganUnderLock(t *testing.T) {
+	pid := pidfilePath(t)
+	ev := newEventsPipe(t)
+	// SIGTERM arrives during startup and the exit path is held right after it
+	// recorded that termination began. Startup carries on and reaches the
+	// pidfile step in that window; a watcher must not see the pidfile while
+	// termination is under way, which is when readiness would be observed.
+	p := start(t, procOpts{args: []string{"--pidfile", pid, "--events-fd", "3", "USR1"}, events: ev, termSelf: "hold-ending", gate: "finish", report: true})
+
+	if got := p.report.next(); got != "publish-entered" {
+		t.Fatalf("report = %q, want publish-entered", got)
+	}
+	// "publish-blocked" means the publish step waits for the exit path's
+	// critical section; "publish-returned" means it got through the window.
+	got := p.report.next()
+	if exists(pid) {
+		t.Fatal("pidfile exists although termination began before it was created")
+	}
+	if got != "publish-blocked" {
+		t.Fatalf("report = %q, want publish-blocked (publish must not run once termination began)", got)
+	}
+	p.openGate(1)
+
+	p.expectSignaled(syscall.SIGTERM)
+	if exists(pid) {
+		t.Fatal("pidfile exists after termination")
+	}
+	if rest := p.stdout.rest(); len(rest) != 0 {
+		t.Fatalf("stdout = %q, want empty", rest)
+	}
+	rest := p.events.rest()
+	if len(rest) != 1 {
+		t.Fatalf("events = %q, want exactly shutdown (no ready)", rest)
+	}
+	if sd := parseEvent(t, rest[0]); sd.Event != "shutdown" || sd.Reason != "signal" || sd.Signal != "TERM" {
+		t.Fatalf("shutdown = %+v", sd)
+	}
+}
+
 func TestTerminationWhileStdoutWriteIsReallyBlocked(t *testing.T) {
 	// Stdout is a pipe filled to capacity with nobody reading, so the writer's
 	// write(2) blocks for good. It is filled with O_NONBLOCK set, which is

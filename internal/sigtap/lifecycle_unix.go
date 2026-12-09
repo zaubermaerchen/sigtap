@@ -39,15 +39,21 @@ func (l *pidLifecycle) publish(path string) (bool, error) {
 	return true, nil
 }
 
-// stop marks termination as begun. It takes the same lock as publish, so it
+// stop marks termination as begun and then runs mark, if any, while still
+// holding the lock, so the caller's own record of "termination began" changes
+// at the same point as the decision that forbids publishing. mark must not
+// call back into the lifecycle. It takes the same lock as publish, so it
 // waits for a publish that is under way and every later publish sees the
 // mark: "may create" and "termination began" are decided at one point, and a
 // PID file is never created after termination began (O1, G6). It only makes
 // that decision; the file is removed later by end.
-func (l *pidLifecycle) stop() {
+func (l *pidLifecycle) stop(mark func()) {
 	l.mu.Lock()
+	defer l.mu.Unlock()
 	l.terminating = true
-	l.mu.Unlock()
+	if mark != nil {
+		mark()
+	}
 }
 
 // end begins termination (if stop did not already) and removes the

@@ -54,6 +54,14 @@ var (
 	// (created, refused because termination began, or failed), so a test can
 	// observe the file system at that point.
 	hookPublishReturned func()
+	// hookTerminationBegan runs in the exit path right after it recorded that
+	// termination began, so a test can hold the exit path in that window. It
+	// runs inside the lifecycle's critical section, so a concurrent PID file
+	// publish waits for it.
+	hookTerminationBegan func()
+	// hookPublishEntered runs when the PID file publish step starts, before
+	// it takes the lifecycle lock.
+	hookPublishEntered func()
 	// hookFinishBegan runs at the start of the exit path, once it is decided
 	// that termination began and before the shutdown event is written, so a
 	// test can hold the exit path there while startup carries on.
@@ -170,6 +178,9 @@ func run(opts options, stdout, stderr io.Writer) int {
 	// 5. PID file. On failure nothing has been written to stdout because the
 	// writer has not started; the pending notification is simply dropped.
 	if opts.pidfileSet {
+		if hookPublishEntered != nil {
+			hookPublishEntered()
+		}
 		ok, err := r.lc.publish(opts.pidfile)
 		if hookPublishReturned != nil {
 			hookPublishReturned()
@@ -279,10 +290,17 @@ func (r *runner) watchTermination(ch <-chan os.Signal) {
 // here waits for the writer or for output.
 func (r *runner) finish(o outcome, reason, sigName, diagMsg string) {
 	r.finished.Do(func() {
-		r.ending.Store(true)
 		// Before anything else, so a PID file cannot be published while the
 		// shutdown event is written; end below removes one that already exists.
-		r.lc.stop()
+		// ending is recorded inside the lifecycle's critical section so that
+		// "termination began" and "publication forbidden" change together:
+		// nobody can observe a published PID file after ending became true.
+		r.lc.stop(func() {
+			r.ending.Store(true)
+			if hookTerminationBegan != nil {
+				hookTerminationBegan()
+			}
+		})
 		if hookFinishBegan != nil {
 			hookFinishBegan()
 		}

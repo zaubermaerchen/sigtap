@@ -10,6 +10,8 @@ package sigtap
 import (
 	"fmt"
 	"os"
+	"runtime"
+	"strings"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -25,7 +27,7 @@ const (
 	envTake   = "SIGTAP_TEST_TAKE_FIFO"   // writer reports "NAME TIMESTAMP" after taking a notification
 	envInject = "SIGTAP_TEST_INJECT_USR1" // "1": send USR1 to self between receiver start and pidfile creation
 	envReport = "SIGTAP_TEST_REPORT_FIFO" // reports "publish-returned" after the pidfile publish step returned
-	envTerm   = "SIGTAP_TEST_TERM_SELF"   // "startup", "pidfile-failure", "pidfile-create-failure" or "hold-finish": send SIGTERM to self at that point
+	envTerm   = "SIGTAP_TEST_TERM_SELF"   // "startup", "pidfile-failure", "pidfile-create-failure", "hold-finish" or "hold-ending": send SIGTERM to self at that point
 )
 
 func TestMain(m *testing.M) {
@@ -33,6 +35,20 @@ func TestMain(m *testing.M) {
 		os.Exit(childMain())
 	}
 	os.Exit(m.Run())
+}
+
+// publishBlockedOnLock reports whether some goroutine is inside the PID file
+// publish step, waiting for the lifecycle lock. It reads goroutine stacks
+// because the lock exposes no waiter state.
+func publishBlockedOnLock() bool {
+	buf := make([]byte, 1<<20)
+	buf = buf[:runtime.Stack(buf, true)]
+	for _, g := range strings.Split(string(buf), "\n\n") {
+		if strings.Contains(g, "(*pidLifecycle).publish") && strings.Contains(g, "sync.(*Mutex).lockSlow") {
+			return true
+		}
+	}
+	return false
 }
 
 func openFIFO(path string) *os.File {
@@ -162,6 +178,53 @@ func childMain() int {
 			}
 			if report != nil {
 				hookPublishReturned = func() { fmt.Fprintln(report, "publish-returned") }
+			}
+		case "hold-ending":
+			// The exit path is held right after it recorded that termination
+			// began (inside the lifecycle's critical section once it is one),
+			// and startup carries on meanwhile. The hold waits until the
+			// publish step either returned (it got through the window) or is
+			// blocked on the lifecycle lock, reports which, and only then
+			// waits for the gate. No sleeps: it polls observable state.
+			began := make(chan struct{}, 1)
+			var returned atomic.Bool
+			hookPublishEntered = func() {
+				if report != nil {
+					fmt.Fprintln(report, "publish-entered")
+				}
+			}
+			hookPublishReturned = func() {
+				returned.Store(true)
+				if report != nil {
+					fmt.Fprintln(report, "publish-returned")
+				}
+			}
+			hookTerminationBegan = func() {
+				began <- struct{}{}
+				deadline := time.Now().Add(10 * time.Second)
+				for !returned.Load() && !publishBlockedOnLock() {
+					if time.Now().After(deadline) {
+						fmt.Fprintln(os.Stderr, "test child: publish neither returned nor blocked")
+						os.Exit(70)
+					}
+					runtime.Gosched()
+				}
+				if report != nil && !returned.Load() {
+					fmt.Fprintln(report, "publish-blocked")
+				}
+				waitGate()
+			}
+			hookStartup = func() {
+				if err := syscall.Kill(os.Getpid(), syscall.SIGTERM); err != nil {
+					fmt.Fprintln(os.Stderr, "test child:", err)
+					os.Exit(70)
+				}
+				select {
+				case <-began:
+				case <-time.After(10 * time.Second):
+					fmt.Fprintln(os.Stderr, "test child: termination did not begin")
+					os.Exit(70)
+				}
 			}
 		case "pidfile-failure":
 			hookPidfileFailed = termSelf
