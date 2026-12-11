@@ -6,9 +6,10 @@ package sigtap
 // behavior lives in run_unix.go; everything here is platform independent.
 
 import (
+	"bytes"
 	"fmt"
 	"io"
-	"os"
+	"strings"
 	"time"
 )
 
@@ -101,10 +102,12 @@ func usageError(stderr io.Writer, err error) {
 // most diagFlushTimeout. It is for diagnostics before the run has started,
 // where a full stderr pipe must not stop the process from exiting with 2. A
 // write that is still blocked at the timeout is abandoned: the caller exits.
-// Only an *os.File can block; other writers (in-process callers) are written
-// synchronously so the caller can read them as soon as this returns.
+// Any writer may block, since it can wrap stderr or a pipe (bufio.Writer,
+// io.PipeWriter, *os.File). Only writers known never to block, which are
+// in-process buffers the caller can read as soon as this returns, are written
+// synchronously (interface spec C3, G3).
 func writeDiagnostic(w io.Writer, msg string) {
-	if _, ok := w.(*os.File); !ok {
+	if neverBlocks(w) {
 		_, _ = io.WriteString(w, msg)
 		return
 	}
@@ -117,4 +120,14 @@ func writeDiagnostic(w io.Writer, msg string) {
 	case <-done:
 	case <-time.After(diagFlushTimeout):
 	}
+}
+
+// neverBlocks reports whether a write to w is known to return without waiting
+// for another party. It is an allowlist: an unknown writer is assumed to block.
+func neverBlocks(w io.Writer) bool {
+	switch w.(type) {
+	case *bytes.Buffer, *strings.Builder:
+		return true
+	}
+	return w == io.Discard
 }
