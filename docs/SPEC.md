@@ -1,9 +1,9 @@
-# sigtap 仕様（v0 draft）
+# sigtap 仕様（v0.1.0）
 
-- 状態: **draft**。実装と検証を経て v0.1.0 として確定する。sigtap は[ツール群の共通インターフェース仕様](https://github.com/zaubermaerchen/docs/blob/main/pipeline-tools/interface-spec.md)の参照実装を兼ね、その検証結果は共通仕様 v1 の確定にも使う。
+- 状態: **v0.1.0 で確定**。実装とレビューを経た。sigtap は[ツール群の共通インターフェース仕様](https://github.com/zaubermaerchen/docs/blob/main/pipeline-tools/interface-spec.md)の参照実装を兼ね、その検証結果は共通仕様 v1 の確定にも使う。
 - モジュール: `github.com/zaubermaerchen/sigtap`（コマンド名 `sigtap`）
 - 最小の Go バージョン: 1.22（ツール群の各ツールに合わせる）
-- 依存: 標準ライブラリと [lapid](https://github.com/zaubermaerchen/lapid)（PID ファイル）
+- 依存: 標準ライブラリと [lapid](https://github.com/zaubermaerchen/lapid) v0.1.0（PID ファイル）
 
 ## 1. 目的
 
