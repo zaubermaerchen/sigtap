@@ -2,7 +2,7 @@
 
 `sigtap` turns the Unix signals it receives into JSONL lines on standard output.
 
-It is a "sensor" for the [pipeline tools](https://github.com/zaubermaerchen/docs/blob/main/pipeline-tools/interface-spec.md): signals sent from outside a pipeline become a stream that the other tools can consume. It is also a reference implementation of the pipeline tools interface specification.
+It is a "sensor" for the [pipeline tools](https://github.com/zaubermaerchen/docs/blob/main/pipeline-tools/README.md): signals sent from outside a pipeline become a stream that the other tools can consume. It is also a reference implementation of the pipeline tools [interface specification](https://github.com/zaubermaerchen/docs/blob/main/pipeline-tools/interface-spec.md).
 
 The full specification is [docs/SPEC.md](docs/SPEC.md) (in Japanese).
 
