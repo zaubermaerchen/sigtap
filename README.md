@@ -28,6 +28,27 @@ Signals suit heartbeats well:
 
 ## Install
 
+### Homebrew
+
+Install from the [Homebrew tap](https://github.com/zaubermaerchen/homebrew-tap):
+
+```sh
+brew install zaubermaerchen/tap/sigtap
+```
+
+Alternatively, add the tap first:
+
+```sh
+brew tap zaubermaerchen/tap
+brew install sigtap
+```
+
+### Release archives
+
+Each [GitHub release](https://github.com/zaubermaerchen/sigtap/releases) provides `tar.gz` archives for Linux (amd64, arm64, armv6) and macOS (amd64, arm64), together with a `SHA256SUMS` file. Windows is not supported.
+
+### From source
+
 ```sh
 go install github.com/zaubermaerchen/sigtap/cmd/sigtap@latest
 ```
