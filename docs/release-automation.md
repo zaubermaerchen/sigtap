@@ -4,9 +4,13 @@ Tag pushes matching the existing SemVer release format build five archives (Linu
 
 ## Homebrew
 
-Homebrew automation is not enabled yet. The tap's shared workflow updates an existing formula only, so sigtap is registered in the following order (see [homebrew-tap#16](https://github.com/zaubermaerchen/homebrew-tap/issues/16)):
+The tap registered v0.1.0 in [homebrew-tap#18](https://github.com/zaubermaerchen/homebrew-tap/pull/18).
+After a successful release for a plain `vX.Y.Z` tag, the Homebrew job calls the
+tap's shared workflow to propose a Formula update by pull request. Review the
+Linux and macOS checks before merging it. Pull requests, prerelease tags and
+tags with build metadata skip the Homebrew job.
 
-1. Publish the first stable release (`vX.Y.Z`) from this workflow, without a Homebrew job.
-2. Add `Formula/sigtap.rb` to `zaubermaerchen/homebrew-tap` using that release's archive URLs and `SHA256SUMS`, and allow `sigtap` in the tap's shared workflow and updater.
-3. Add a caller job to this workflow, as in the other tools, that pins the shared workflow and `automation-ref` to the same reviewed tap commit, and configure the repository variable `HOMEBREW_TAP_APP_ID` and the Actions secret `HOMEBREW_TAP_APP_PRIVATE_KEY`.
-4. From the next stable release on, the shared workflow opens a reviewable formula update PR in the tap.
+Before publishing the next stable tag, configure the repository variable
+`HOMEBREW_TAP_APP_ID` and Actions secret `HOMEBREW_TAP_APP_PRIVATE_KEY`
+for the existing tap GitHub App. When updating the shared workflow, pin
+`uses` and `automation-ref` to the same reviewed tap commit.
