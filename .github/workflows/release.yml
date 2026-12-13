@@ -27,6 +27,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.version.outputs.version }}
+      homebrew-eligible: ${{ steps.version.outputs.homebrew-eligible }}
     steps:
       - name: Resolve and validate version
         id: version
@@ -63,6 +64,12 @@ jobs:
             version=snapshot
           fi
           printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
+          stable="^v${number}\.${number}\.${number}$"
+          homebrew_eligible=false
+          if [[ "$version" =~ $stable ]]; then
+            homebrew_eligible=true
+          fi
+          printf 'homebrew-eligible=%s\n' "$homebrew_eligible" >> "$GITHUB_OUTPUT"
 
   test:
     name: Test
@@ -227,3 +234,21 @@ jobs:
             "release/sigtap_${VERSION}_darwin_arm64.tar.gz"
           )
           gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes --title "$GITHUB_REF_NAME" "${archives[@]}" release/SHA256SUMS
+
+  homebrew:
+    name: Propose Homebrew Formula update
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && needs.prepare.outputs.homebrew-eligible == 'true'
+    needs:
+      - prepare
+      - release
+    permissions:
+      contents: read
+    # Deploy the tap first, then pin both refs to its reviewed commit.
+    uses: zaubermaerchen/homebrew-tap/.github/workflows/update-formula.yml@538196f1f01ddca7acdff693b92e98f1acfad069
+    with:
+      formula: sigtap
+      tag: ${{ needs.prepare.outputs.version }}
+      automation-ref: 538196f1f01ddca7acdff693b92e98f1acfad069
+      app-id: ${{ vars.HOMEBREW_TAP_APP_ID }}
+    secrets:
+      app-private-key: ${{ secrets.HOMEBREW_TAP_APP_PRIVATE_KEY }}
