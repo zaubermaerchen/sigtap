@@ -179,6 +179,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     env:
       GH_TOKEN: ${{ github.token }}
       VERSION: ${{ needs.prepare.outputs.version }}
@@ -218,7 +220,7 @@ jobs:
             sha256sum -c SHA256SUMS
           )
           test -s release/SHA256SUMS
-      - name: Publish GitHub release
+      - name: Check release availability
         shell: bash
         run: |
           set -euo pipefail
@@ -226,6 +228,14 @@ jobs:
             echo "release already exists for tag $GITHUB_REF_NAME" >&2
             exit 1
           fi
+      - name: Attest build provenance for all five archives
+        uses: actions/attest@v4.2.2
+        with:
+          subject-checksums: release/SHA256SUMS
+      - name: Publish GitHub release
+        shell: bash
+        run: |
+          set -euo pipefail
           archives=(
             "release/sigtap_${VERSION}_linux_amd64.tar.gz"
             "release/sigtap_${VERSION}_linux_arm64.tar.gz"

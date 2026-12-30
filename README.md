@@ -38,6 +38,21 @@ brew install zaubermaerchen/tap/sigtap
 
 Each [GitHub release](https://github.com/zaubermaerchen/sigtap/releases) provides `tar.gz` archives for Linux (amd64, arm64, armv6) and macOS (amd64, arm64), together with a `SHA256SUMS` file. Windows is not supported.
 
+For releases after `v0.1.0`, verify the archive's build provenance with the
+GitHub CLI before extracting it. Set `tag` to the expected release tag
+(including the leading `v`) and adjust the platform in this Linux example.
+
+```sh
+archive="sigtap_${tag}_linux_amd64.tar.gz"
+gh attestation verify "$archive" \
+  --repo zaubermaerchen/sigtap \
+  --source-ref "refs/tags/$tag" \
+  --signer-workflow zaubermaerchen/sigtap/.github/workflows/release.yml
+```
+
+If you know the expected commit, set `commit` to its full SHA and add
+`--source-digest "$commit"` to the command.
+
 ### From source
 
 ```sh
